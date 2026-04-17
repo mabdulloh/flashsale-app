@@ -1,0 +1,113 @@
+services:
+  app:
+    build: .
+    container_name: flash-sale-app
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/flash_sale_db
+      - SPRING_DATASOURCE_USERNAME=user
+      - SPRING_DATASOURCE_PASSWORD=password
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=redpanda:29092
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - SPRING_THREADS_VIRTUAL_ENABLED=true
+    networks:
+      flash_sale_net:
+        aliases:
+          - app-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      redpanda:
+        condition: service_started
+
+  postgres:
+    image: postgres:14-alpine
+    container_name: postgres
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: flash_sale_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      flash_sale_net:
+        aliases:
+          - postgres  # <--- Explicit Alias
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U user -d flash_sale_db" ]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    networks:
+      flash_sale_net:
+        aliases:
+          - redis
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:latest
+    container_name: redpanda
+    ports:
+      - "9092:9092"
+    command:
+      - redpanda start
+      - --overprovisioned
+      - --smp 1
+      - --memory 1G
+      - --reserve-memory 0M
+      - --node-id 0
+      - --check=false
+      - --kafka-addr PLAINTEXT://0.0.0.0:29092,OUTSIDE://0.0.0.0:9092
+      - --advertise-kafka-addr PLAINTEXT://redpanda:29092,OUTSIDE://localhost:9092
+    networks:
+      flash_sale_net:
+        aliases:
+          - redpanda
+
+  prometheus:
+    image: prom/prometheus
+    container_name: prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    ports:
+      - "9090:9090"
+    networks:
+      - flash_sale_net
+
+  grafana:
+    image: grafana/grafana
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards
+    networks:
+      - flash_sale_net
+    environment:
+      - GF_AUTH_ANONYMOUS_ENABLED=true # No login needed for your demo
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+
+networks:
+  flash_sale_net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  prometheus_data:
